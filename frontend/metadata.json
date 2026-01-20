@@ -1,0 +1,5 @@
+{
+  "name": "FinTrack - Group Loan & EMI System",
+  "description": "A comprehensive group-level loan management and EMI tracking system featuring automated overdue detection, principal/interest analytics, and structured Excel reporting.",
+  "requestFramePermissions": []
+}

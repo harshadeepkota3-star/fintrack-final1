@@ -1,0 +1,224 @@
+// Prisma Schema for FinTrack Loan & EMI System
+// Database: SQLite (Adapted from PostgreSQL)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============= MODELS =============
+
+model User {
+  id           String   @id @default(uuid())
+  username     String   @unique
+  passwordHash String   @map("password_hash")
+  role         String   @default("admin")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+  
+  auditLogs    AuditLog[]
+
+  @@map("users")
+}
+
+model Town {
+  id          String       @id @default(uuid()) @map("town_id")
+  name        String       @map("town_name")
+  status      String       @default("ACTIVE") // EntityStatus
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  groups      Group[]
+  borrowers   Borrower[]
+
+  @@map("towns")
+}
+
+model Borrower {
+  id          String       @id @default(uuid()) @map("borrower_id")
+  fullName    String       @map("full_name")
+  parentName  String       @map("parent_name")
+  spouseName  String?      @map("spouse_name")
+  age         Int
+  phoneNumber String       @map("phone_number")
+  address     String
+  documents   String       @default("[]") // SQLite doesn't support String[], storing as JSON string
+  status      String       @default("ACTIVE") // EntityStatus
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  // Relations
+  townId      String       @map("town_id")
+  town        Town         @relation(fields: [townId], references: [id])
+  
+  groupId     String?      @map("group_id")
+  group       Group?       @relation(fields: [groupId], references: [id])
+
+  // As group leader
+  ledGroups   Group[]      @relation("GroupLeader")
+  
+  // Individual loans
+  loans       Loan[]
+
+  // Distribution references (for group loans)
+  distributions LoanDistribution[]
+
+  @@map("borrowers")
+}
+
+model Group {
+  id          String       @id @default(uuid()) @map("group_id")
+  name        String       @map("group_name")
+  status      String       @default("ACTIVE") // EntityStatus
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  // Relations
+  townId      String       @map("town_id")
+  town        Town         @relation(fields: [townId], references: [id])
+  
+  leaderId    String       @map("group_leader_id")
+  leader      Borrower     @relation("GroupLeader", fields: [leaderId], references: [id])
+
+  members     Borrower[]
+  loans       Loan[]
+
+  @@map("groups")
+}
+
+model Loan {
+  id              String      @id @default(uuid()) @map("loan_id")
+  loanType        String      @map("loan_type") // LoanType
+  lendingAmount   Decimal     @map("lending_amount") 
+  emiAmount       Decimal     @map("emi_amount") 
+  tenureValue     Int         @map("tenure_value")
+  tenureType      String      @map("tenure_type") // TenureType
+  interestAmount  Decimal     @map("interest_amount") 
+  startDate       DateTime    @map("start_date") 
+  endDate         DateTime    @map("end_date") 
+  emiCount        Int         @map("emi_count")
+  loanStatus      String      @default("ACTIVE") @map("loan_status") // LoanStatus
+  joiningWeek     Int?        @map("joining_week")
+  upfrontPaid     Decimal?    @map("upfront_paid") 
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+
+  // Relations
+  parentLoanId    String?     @map("parent_loan_id")
+  parentLoan      Loan?       @relation("CatchupLoan", fields: [parentLoanId], references: [id])
+  childLoans      Loan[]      @relation("CatchupLoan")
+
+  // For individual loans
+  borrowerId      String?     @map("borrower_id")
+  borrower        Borrower?   @relation(fields: [borrowerId], references: [id])
+
+  // For group loans
+  groupId         String?     @map("group_id")
+  group           Group?      @relation(fields: [groupId], references: [id])
+
+  schedule        EmiSchedule[]
+  payments        Payment[]
+  distributions   LoanDistribution[]
+
+  @@map("loans")
+}
+
+model LoanDistribution {
+  id          String   @id @default(uuid())
+  amount      Decimal  
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  loanId      String   @map("loan_id")
+  loan        Loan     @relation(fields: [loanId], references: [id], onDelete: Cascade)
+  
+  borrowerId  String   @map("borrower_id")
+  borrower    Borrower @relation(fields: [borrowerId], references: [id])
+
+  @@unique([loanId, borrowerId])
+  @@map("loan_distributions")
+}
+
+model EmiSchedule {
+  id                  String    @id @default(uuid()) @map("emi_id")
+  emiNumber           Int       @map("emi_number")
+  dueDate             DateTime  @map("due_date") 
+  emiAmount           Decimal   @map("emi_amount") 
+  principalComponent  Decimal   @map("principal_component") 
+  interestComponent   Decimal   @map("interest_component") 
+  paidPrincipal       Decimal   @default(0) @map("paid_principal") 
+  paidInterest        Decimal   @default(0) @map("paid_interest") 
+  balanceAmount       Decimal   @map("balance_amount") 
+  status              String    @default("PENDING") // EmiStatus
+  lastUpdatedAt       DateTime  @default(now()) @map("last_updated_at")
+
+  loanId              String    @map("loan_id")
+  loan                Loan      @relation(fields: [loanId], references: [id], onDelete: Cascade)
+
+  allocations         PaymentAllocation[]
+
+  @@unique([loanId, emiNumber])
+  @@map("emi_schedules")
+}
+
+model Payment {
+  id            String      @id @default(uuid()) @map("payment_id")
+  paymentDate   DateTime    @map("payment_date") 
+  amountPaid    Decimal     @map("amount_paid") 
+  paymentType   String      @map("payment_type") // PaymentType
+  collectedBy   String      @map("collected_by")
+  isDeleted     Boolean     @default(false) @map("is_deleted")
+  createdAt     DateTime    @default(now()) @map("created_at")
+  updatedAt     DateTime    @updatedAt @map("updated_at")
+
+  loanId        String      @map("loan_id")
+  loan          Loan        @relation(fields: [loanId], references: [id])
+
+  modeSplits    PaymentModeSplit[]
+  allocations   PaymentAllocation[]
+
+  @@map("payments")
+}
+
+model PaymentModeSplit {
+  id          String      @id @default(uuid())
+  mode        String      // PaymentMode
+  amount      Decimal     
+
+  paymentId   String      @map("payment_id")
+  payment     Payment     @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@map("payment_mode_splits")
+}
+
+model PaymentAllocation {
+  id                  String   @id @default(uuid()) @map("allocation_id")
+  principalAllocated  Decimal  @map("principal_allocated") 
+  interestAllocated   Decimal  @map("interest_allocated") 
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  paymentId           String   @map("payment_id")
+  payment             Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  emiId               String   @map("emi_id")
+  emi                 EmiSchedule @relation(fields: [emiId], references: [id], onDelete: Cascade)
+
+  @@map("payment_allocations")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  entityId    String   @map("entity_id")
+  entityType  String   @map("entity_type")
+  action      String
+  details     String
+  timestamp   DateTime @default(now())
+
+  userId      String?  @map("user_id")
+  user        User?    @relation(fields: [userId], references: [id])
+
+  @@map("audit_logs")
+}
